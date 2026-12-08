@@ -35,6 +35,7 @@ class CartItem {
   CartItem copyWith({
     int? quantity,
     Map<String, dynamic>? alternative,
+    double? price,
     double? savedAmount,
     String? note,
     List<String>? coupons,
@@ -43,7 +44,7 @@ class CartItem {
     return CartItem(
       id: id,
       name: name,
-      price: price,
+      price: price ?? this.price,
       category: category,
       alternative: alternative ?? this.alternative,
       savedAmount: savedAmount ?? this.savedAmount,

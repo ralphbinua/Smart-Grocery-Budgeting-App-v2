@@ -2,22 +2,39 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/cart_provider.dart';
 import '../models/cart_item.dart';
+import '../models/store.dart';
+import '../models/store_deal.dart';
 import '../theme/app_theme.dart';
 import '../widgets/deal_card.dart';
 
-class AIRecommendationsScreen extends StatelessWidget {
+class AIRecommendationsScreen extends StatefulWidget {
   const AIRecommendationsScreen({super.key});
 
   @override
+  State<AIRecommendationsScreen> createState() => _AIRecommendationsScreenState();
+}
+
+class _AIRecommendationsScreenState extends State<AIRecommendationsScreen> {
+  @override
   Widget build(BuildContext context) {
     final cart = Provider.of<CartProvider>(context);
-    final itemsWithAlt = cart.items
-        .where((i) => i.alternative != null && !i.isPurchased)
-        .toList();
-    final itemsWithDeals = cart.items
-        .where((i) => i.coupons.isNotEmpty)
-        .toList();
-    final totalSavings = _calcPotentialSavings(itemsWithAlt);
+
+    final currentStore = cart.currentStore;
+    final storeDeals = currentStore != null
+        ? cart.currentStoreDeals
+        : <StoreDeal>[];
+
+    // Items that have alternatives (brand swap OR sale from current store)
+    final itemsWithAlt = <CartItem>[];
+    for (final item in cart.items) {
+      if (item.isPurchased) continue;
+      final alts = cart.getAlternativesForItem(item);
+      if (alts.isNotEmpty) {
+        itemsWithAlt.add(item);
+      }
+    }
+
+    final totalSavings = _calcPotentialSavings(cart, itemsWithAlt);
 
     return Scaffold(
       backgroundColor: AppColors.bg,
@@ -33,8 +50,9 @@ class AIRecommendationsScreen extends StatelessWidget {
                 children: [
                   _buildAIHeader(
                     itemsWithAlt.length,
-                    itemsWithDeals.length,
+                    storeDeals.length,
                     totalSavings,
+                    currentStore,
                   ),
                   const SizedBox(height: 24),
                 ],
@@ -43,14 +61,14 @@ class AIRecommendationsScreen extends StatelessWidget {
           ),
 
           // ── Empty State ────────────────────────────────────────────
-          if (itemsWithAlt.isEmpty && itemsWithDeals.isEmpty)
+          if (itemsWithAlt.isEmpty && storeDeals.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
                   children: [
                     const SizedBox(height: 24),
-                    _buildEmptyState(),
+                    _buildEmptyState(currentStore),
                     const SizedBox(height: 40),
                     _buildTipsCard(),
                     const SizedBox(height: 40),
@@ -64,63 +82,16 @@ class AIRecommendationsScreen extends StatelessWidget {
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.swap_horiz_rounded,
-                            color: AppColors.success,
-                            size: 18,
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            'Cheaper Alternatives',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'AI-recommended products with equal or better quality',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (ctx, i) => _buildSwapCard(ctx, itemsWithAlt[i]),
-                  childCount: itemsWithAlt.length,
-                ),
-              ),
-              const SliverToBoxAdapter(child: SizedBox(height: 24)),
-            ],
-
-            // ── Deals & Coupons Section ────────────────────────────
-            if (itemsWithDeals.isNotEmpty) ...[
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: Row(
                     children: [
                       Icon(
-                        Icons.local_offer_rounded,
-                        color: AppColors.warning,
+                        Icons.swap_horiz_rounded,
+                        color: AppColors.success,
                         size: 18,
                       ),
                       SizedBox(width: 8),
                       Text(
-                        'Active Deals & Coupons',
+                        'Cheaper Alternatives',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
@@ -133,11 +104,68 @@ class AIRecommendationsScreen extends StatelessWidget {
               ),
               SliverList(
                 delegate: SliverChildBuilderDelegate(
-                  (ctx, i) => _buildDealsSection(ctx, itemsWithDeals[i]),
-                  childCount: itemsWithDeals.length,
+                  (ctx, i) => _buildAltCard(ctx, cart, itemsWithAlt[i]),
+                  childCount: itemsWithAlt.length,
                 ),
               ),
               const SliverToBoxAdapter(child: SizedBox(height: 24)),
+            ],
+
+            // ── Active Deals & Coupons Section ────────────────────────
+            if (storeDeals.isNotEmpty) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.local_offer_rounded,
+                        color: AppColors.warning,
+                        size: 18,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Active Deals & Coupons',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              'At ${currentStore?.name ?? 'this store'}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (ctx, i) => _buildStoreDealCard(ctx, cart, storeDeals[i]),
+                  childCount: storeDeals.length,
+                ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 24)),
+            ] else if (currentStore != null) ...
+            [
+              // Empty state for deals when store has none
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: _storeDealsEmptyState(),
+                ),
+              ),
             ],
 
             // ── Tips ───────────────────────────────────────────────
@@ -154,6 +182,7 @@ class AIRecommendationsScreen extends StatelessWidget {
     );
   }
 
+  // ─── App Bar ─────────────────────────────────────────────────────────────────
   Widget _buildAppBar() {
     return SliverAppBar(
       expandedHeight: 0,
@@ -178,7 +207,8 @@ class AIRecommendationsScreen extends StatelessWidget {
   }
 
   // ─── Summary Header ──────────────────────────────────────────────────────────
-  Widget _buildAIHeader(int altCount, int dealCount, double potentialSavings) {
+  Widget _buildAIHeader(int altCount, int dealCount, double potentialSavings,
+      Store? currentStore) {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -216,7 +246,7 @@ class AIRecommendationsScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'AI Recommendation Engine',
+                  'Smart Deals',
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
@@ -225,7 +255,7 @@ class AIRecommendationsScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '$altCount swap${altCount == 1 ? '' : 's'} · $dealCount deal${dealCount == 1 ? '' : 's'} found',
+                  '$altCount alternative${altCount == 1 ? '' : 's'} · $dealCount deal${dealCount == 1 ? '' : 's'} found',
                   style: const TextStyle(
                     fontSize: 12,
                     color: AppColors.textSecondary,
@@ -264,11 +294,16 @@ class AIRecommendationsScreen extends StatelessWidget {
     );
   }
 
-  // ─── Swap Card ──────────────────────────────────────────────────────────────
-  Widget _buildSwapCard(BuildContext context, CartItem item) {
-    final altName = item.alternative!['name'] as String;
-    final altPrice = (item.alternative!['price'] as num).toDouble();
-    final savings = item.price - altPrice;
+  // ─── Alternative Card (handles both brand swap and sale) ──────────────────────
+  Widget _buildAltCard(BuildContext context, CartProvider cart, CartItem item) {
+    final options = cart.getAlternativesForItem(item);
+    if (options.isEmpty) return const SizedBox.shrink();
+
+    // Take only the best alternative (biggest savings)
+    final best = options.first;
+    final isSale = best.type == AltType.sale;
+    final altPrice = best.price;
+    final savings = best.savings;
     final pctOff = ((savings / item.price) * 100).toStringAsFixed(0);
 
     return Padding(
@@ -335,7 +370,7 @@ class AIRecommendationsScreen extends StatelessWidget {
               ],
             ),
 
-            // Divider with AI SWAP badge
+            // Divider with badge
             Stack(
               alignment: Alignment.centerRight,
               children: [
@@ -346,14 +381,16 @@ class AIRecommendationsScreen extends StatelessWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: AppColors.purpleGradient,
+                    gradient: LinearGradient(
+                      colors: isSale
+                          ? [AppColors.warning, AppColors.warning]
+                          : AppColors.purpleGradient,
                     ),
                     borderRadius: BorderRadius.circular(6),
                   ),
-                  child: const Text(
-                    'AI SWAP',
-                    style: TextStyle(
+                  child: Text(
+                    isSale ? 'ON SALE' : 'AI SWAP',
+                    style: const TextStyle(
                       fontSize: 9,
                       color: Colors.white,
                       fontWeight: FontWeight.w800,
@@ -372,12 +409,15 @@ class AIRecommendationsScreen extends StatelessWidget {
                   width: 32,
                   height: 32,
                   decoration: BoxDecoration(
-                    color: AppColors.success.withValues(alpha: 0.1),
+                    color: (isSale
+                            ? AppColors.warning
+                            : AppColors.success)
+                        .withValues(alpha: 0.1),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(
-                    Icons.check,
-                    color: AppColors.success,
+                  child: Icon(
+                    isSale ? Icons.local_offer : Icons.check,
+                    color: isSale ? AppColors.warning : AppColors.success,
                     size: 16,
                   ),
                 ),
@@ -387,7 +427,7 @@ class AIRecommendationsScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        altName,
+                        best.name,
                         style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
@@ -396,7 +436,7 @@ class AIRecommendationsScreen extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      if (item.note != null && item.note!.isNotEmpty) ...[
+                      if (best.note != null && best.note!.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Row(
                           children: [
@@ -408,7 +448,7 @@ class AIRecommendationsScreen extends StatelessWidget {
                             const SizedBox(width: 4),
                             Expanded(
                               child: Text(
-                                item.note!,
+                                best.note!,
                                 style: const TextStyle(
                                   fontSize: 11,
                                   color: AppColors.info,
@@ -421,6 +461,28 @@ class AIRecommendationsScreen extends StatelessWidget {
                           ],
                         ),
                       ],
+                      if (isSale && best.deal != null &&
+                          best.deal!.isMultiQty) ...[
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.warning.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            'Needs ${best.deal!.minQty} pcs for this price',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: AppColors.warning,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -430,10 +492,10 @@ class AIRecommendationsScreen extends StatelessWidget {
                   children: [
                     Text(
                       '₱${altPrice.toStringAsFixed(2)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.success,
+                        color: isSale ? AppColors.warning : AppColors.success,
                       ),
                     ),
                     Container(
@@ -442,14 +504,19 @@ class AIRecommendationsScreen extends StatelessWidget {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.success.withValues(alpha: 0.12),
+                        color: (isSale
+                                ? AppColors.warning
+                                : AppColors.success)
+                            .withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
                         '$pctOff% off',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10,
-                          color: AppColors.success,
+                          color: isSale
+                              ? AppColors.warning
+                              : AppColors.success,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -471,26 +538,34 @@ class AIRecommendationsScreen extends StatelessWidget {
                       vertical: 8,
                     ),
                     decoration: BoxDecoration(
-                      color: AppColors.success.withValues(alpha: 0.08),
+                      color: (isSale
+                              ? AppColors.warning
+                              : AppColors.success)
+                          .withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: AppColors.success.withValues(alpha: 0.2),
+                        color: (isSale
+                                ? AppColors.warning
+                                : AppColors.success)
+                            .withValues(alpha: 0.2),
                       ),
                     ),
                     child: Row(
                       children: [
-                        const Icon(
-                          Icons.savings_rounded,
-                          color: AppColors.success,
+                        Icon(
+                          isSale ? Icons.local_offer : Icons.savings_rounded,
+                          color: isSale ? AppColors.warning : AppColors.success,
                           size: 14,
                         ),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             'Save ₱${savings.toStringAsFixed(2)} × ${item.quantity}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: AppColors.success,
+                              color: isSale
+                                  ? AppColors.warning
+                                  : AppColors.success,
                               fontWeight: FontWeight.w700,
                             ),
                             overflow: TextOverflow.ellipsis,
@@ -503,19 +578,32 @@ class AIRecommendationsScreen extends StatelessWidget {
                 const SizedBox(width: 10),
                 ElevatedButton(
                   onPressed: () {
-                    Provider.of<CartProvider>(
-                      context,
-                      listen: false,
-                    ).acceptSwap(item.id);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('✓ Swapped to $altName'),
-                        backgroundColor: AppColors.success,
-                      ),
-                    );
+                    if (isSale) {
+                      // Apply sale price to item (keep product name)
+                      final deal = best.deal!;
+                      cart.applySaleToItem(item.id, deal);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            '✓ Sale applied: ${deal.description}',
+                          ),
+                          backgroundColor: AppColors.warning,
+                        ),
+                      );
+                    } else {
+                      // Brand swap - replaces product
+                      cart.acceptSwap(item.id);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('✓ Swapped to ${best.name}'),
+                          backgroundColor: AppColors.success,
+                        ),
+                      );
+                    }
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.success,
+                    backgroundColor:
+                        isSale ? AppColors.warning : AppColors.success,
                     foregroundColor: Colors.black,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 20,
@@ -525,9 +613,12 @@ class AIRecommendationsScreen extends StatelessWidget {
                       borderRadius: BorderRadius.circular(24),
                     ),
                   ),
-                  child: const Text(
-                    'Swap',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  child: Text(
+                    isSale ? 'Apply Sale' : 'Swap',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               ],
@@ -538,36 +629,118 @@ class AIRecommendationsScreen extends StatelessWidget {
     );
   }
 
-  // ─── Deals Section ──────────────────────────────────────────────────────────
-  Widget _buildDealsSection(BuildContext context, CartItem item) {
+  // ─── Store Deal Card (for current store only) ──────────────────────
+  Widget _buildStoreDealCard(BuildContext context, CartProvider cart,
+      StoreDeal deal) {
+    // Find cart items that match this deal
+    final matchingItems = cart.items.where((i) =>
+        i.name.toLowerCase().trim() == deal.itemName.toLowerCase().trim(),
+    ).toList();
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Deal header with item name
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: Text(
-              item.name,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textSecondary,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    deal.itemName,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ),
+                if (deal.isMultiQty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.warning.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Text(
+                      '${deal.minQty} pcs',
+                      style: const TextStyle(
+                        fontSize: 9,
+                        color: AppColors.warning,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          ...matchingItems.map(
+            (item) => Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: DealCard(
+                dealText: deal.description,
+                itemName: item.name,
               ),
             ),
           ),
-          ...item.coupons.map(
-            (deal) => Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: DealCard(dealText: deal, itemName: item.name),
+          if (matchingItems.isEmpty)
+            DealCard(
+              dealText: deal.description,
+              itemName: deal.itemName,
             ),
-          ),
         ],
       ),
     );
   }
 
-  // ─── Tips Card ──────────────────────────────────────────────────────────────
+  // ─── Empty State for Deals ─────────────────────────────────────────
+  Widget _buildEmptyState(Store? currentStore) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(28),
+              decoration: const BoxDecoration(
+                color: Color(0xFF161F2E),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.local_offer,
+                size: 56,
+                color: AppColors.textMuted,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'No deals at ${currentStore?.name ?? 'this store'} right now',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Switch stores or add items to see available deals.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ─── Tips Card ───────────────────────────────────────────────────────────────
   Widget _buildTipsCard() {
     final tips = [
       ('🥛', 'Store brands are 20–40% cheaper with similar nutritional value.'),
@@ -631,37 +804,45 @@ class AIRecommendationsScreen extends StatelessWidget {
   }
 
   // ─── Empty State ─────────────────────────────────────────────────────────────
-  Widget _buildEmptyState() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+  Widget _storeDealsEmptyState() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.bgCardAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF1E293B)),
+      ),
+      child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(28),
-            decoration: const BoxDecoration(
-              color: Color(0xFF161F2E),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.auto_awesome,
-              size: 56,
-              color: AppColors.textMuted,
-            ),
+          const Icon(
+            Icons.local_offer_outlined,
+            color: AppColors.textMuted,
+            size: 20,
           ),
-          const SizedBox(height: 20),
-          const Text(
-            'No recommendations yet',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'No active deals right now',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Try switching stores to find available deals.',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Add your grocery list and tap\n"Analyze List" to get AI-powered deals.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
           ),
         ],
       ),
@@ -669,13 +850,13 @@ class AIRecommendationsScreen extends StatelessWidget {
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────────────────
-  double _calcPotentialSavings(List<CartItem> itemsWithAlt) {
+  double _calcPotentialSavings(
+      CartProvider cart, List<CartItem> itemsWithAlt) {
     double total = 0;
     for (final item in itemsWithAlt) {
-      if (item.alternative != null) {
-        final altPrice = (item.alternative!['price'] as num).toDouble();
-        final diff = item.price - altPrice;
-        if (diff > 0) total += diff * item.quantity;
+      final options = cart.getAlternativesForItem(item);
+      if (options.isNotEmpty) {
+        total += options.first.savings * item.quantity;
       }
     }
     return total;

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../providers/cart_provider.dart';
 import '../theme/app_theme.dart';
@@ -13,10 +14,28 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _aiSuggestionsEnabled = true;
-  double _monthlyBudget = 5000.0;
+  late final TextEditingController _monthlyController;
+
+  @override
+  void initState() {
+    super.initState();
+    _monthlyController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _monthlyController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final cart = Provider.of<CartProvider>(context);
+
+    // Initialize the monthly controller from the provider
+    if (_monthlyController.text.isEmpty && cart.monthlyBudget > 0) {
+      _monthlyController.text = cart.monthlyBudget.toStringAsFixed(0);
+    }
 
     return Scaffold(
       backgroundColor: AppColors.bg,
@@ -114,39 +133,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildBudgetSection(BuildContext context, CartProvider cart) {
+    final monthly = cart.monthlyBudget;
+    final shopping = cart.shoppingBudget;
+    final sliderMax = monthly > 0 ? monthly.toDouble() : 0.0;
+    final divisions = monthly > 0 ? (monthly ~/ 100).clamp(1, 1000).toInt() : 0;
+
     return _sectionCard(
       title: 'Budget Settings',
       icon: Icons.account_balance_wallet_rounded,
       iconColor: AppColors.primary,
       children: [
-        _settingRow(
-          label: 'Shopping Budget',
-          subtitle: 'Current trip limit',
-          trailing: GestureDetector(
-            onTap: () => _showBudgetEdit(context, cart),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: AppColors.primary.withValues(alpha: 0.3),
-                ),
-              ),
-              child: Text(
-                cart.budgetLimit > 0
-                    ? '₱${cart.budgetLimit.toStringAsFixed(0)}'
-                    : 'Set →',
-                style: const TextStyle(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                ),
-              ),
-            ),
-          ),
-        ),
-        const Divider(color: Color(0xFF1E293B), height: 1),
+        // ─── Monthly Budget (input) ─────────────────────────────────────
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Column(
@@ -156,7 +153,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'Monthly Budget Goal',
+                    'Monthly Budget',
                     style: TextStyle(
                       fontSize: 14,
                       color: AppColors.textPrimary,
@@ -164,7 +161,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   Text(
-                    '₱${_monthlyBudget.toStringAsFixed(0)}',
+                    '₱${monthly.toStringAsFixed(0)}',
                     style: const TextStyle(
                       fontSize: 14,
                       color: AppColors.primary,
@@ -174,28 +171,162 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Slider(
-                value: _monthlyBudget,
-                min: 500,
-                max: 20000,
-                divisions: 39,
-                activeColor: AppColors.primary,
-                inactiveColor: const Color(0xFF1E293B),
-                onChanged: (v) => setState(() => _monthlyBudget = v),
+              TextField(
+                controller: _monthlyController,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                ],
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
+                decoration: InputDecoration(
+                  hintText: '0',
+                  prefixText: '₱ ',
+                  prefixStyle: const TextStyle(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 20,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 14,
+                  ),
+                  filled: true,
+                  fillColor: AppColors.bgCardAlt,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+                onSubmitted: (val) async {
+                  final v =
+                      double.tryParse(
+                        val.replaceAll(RegExp(r'[^0-9]'), ''),
+                      ) ??
+                      0;
+                  if (v > 1000000) {
+                    await cart.setMonthlyBudget(1000000);
+                    _monthlyController.text = '1000000';
+                  } else {
+                    await cart.setMonthlyBudget(v);
+                    _monthlyController.text = v.toStringAsFixed(0);
+                  }
+                },
               ),
-              const Row(
+              if (monthly > 0)
+                const SizedBox(height: 8),
+              if (monthly > 0)
+                Text(
+                  'Max shopping budget: ₱${monthly.toStringAsFixed(0)}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const Divider(color: Color(0xFF1E293B), height: 1),
+
+        // ─── Shopping Budget (slider) ───────────────────────────────────
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    '₱500',
-                    style: TextStyle(fontSize: 10, color: AppColors.textMuted),
+                  const Text(
+                    'Shopping Budget (This Trip)',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                   Text(
-                    '₱20,000',
-                    style: TextStyle(fontSize: 10, color: AppColors.textMuted),
+                    '₱${shopping.toStringAsFixed(0)}',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ],
               ),
+              const SizedBox(height: 12),
+              if (monthly == 0)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.bgCardAlt,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppColors.textMuted.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: const Column(
+                    children: [
+                      Icon(
+                        Icons.info_outline,
+                        color: AppColors.textMuted,
+                        size: 20,
+                      ),
+                      SizedBox(height: 8),
+                      Text(
+                        'Set a monthly budget above to enable the shopping budget slider.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Column(
+                  children: [
+                    Slider(
+                      value: shopping.clamp(0, monthly),
+                      min: 0,
+                      max: sliderMax,
+                      divisions: divisions,
+                      activeColor: AppColors.primary,
+                      inactiveColor: const Color(0xFF1E293B),
+                      onChanged: monthly == 0
+                          ? null
+                          : (v) async {
+                              await cart.setShoppingBudget(v);
+                            },
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '₱0',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        Text(
+                          '₱${monthly.toStringAsFixed(0)}',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
@@ -469,64 +600,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   // Scanner type picker removed — no longer needed in the new AI-input flow.
-
-  void _showBudgetEdit(BuildContext context, CartProvider cart) {
-    final controller = TextEditingController(
-      text: cart.budgetLimit > 0 ? cart.budgetLimit.toStringAsFixed(0) : '',
-    );
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.bgCard,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
-          'Set Shopping Budget',
-          style: TextStyle(
-            color: AppColors.textPrimary,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        content: TextField(
-          controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          autofocus: true,
-          style: const TextStyle(
-            color: AppColors.textPrimary,
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-          ),
-          decoration: const InputDecoration(
-            hintText: '0.00',
-            prefixText: '₱ ',
-            prefixStyle: TextStyle(
-              color: AppColors.primary,
-              fontWeight: FontWeight.w700,
-              fontSize: 22,
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text(
-              'Cancel',
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final v = double.tryParse(controller.text) ?? 0;
-              if (v > 0) {
-                cart.setBudget(v);
-                Navigator.pop(ctx);
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _buildAdminSection(BuildContext context) {
     return _sectionCard(

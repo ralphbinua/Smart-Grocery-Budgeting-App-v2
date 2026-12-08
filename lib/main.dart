@@ -72,8 +72,8 @@ class _RootNavigationState extends State<_RootNavigation> {
 
   void _showBudgetSetupDialog() {
     final cart = Provider.of<CartProvider>(context, listen: false);
-    // Only show on fresh start (no budget set)
-    if (cart.budgetLimit > 0) return;
+    // Only show on fresh start (no monthly or shopping budget set yet)
+    if (cart.monthlyBudget > 0 || cart.shoppingBudget > 0) return;
 
     final controller = TextEditingController();
     showDialog(
@@ -144,23 +144,30 @@ class _RootNavigationState extends State<_RootNavigation> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: () {
+                onPressed: () async {
                   final budget = double.tryParse(controller.text) ?? 0;
-                  if (budget > 0) {
-                    Provider.of<CartProvider>(
-                      context,
-                      listen: false,
-                    ).setBudget(budget);
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Budget set to ₱${budget.toStringAsFixed(2)} — start adding items!',
-                        ),
-                        backgroundColor: AppColors.bgCardAlt,
-                      ),
-                    );
+                  if (budget <= 0 || !ctx.mounted) return;
+
+                  final cart = Provider.of<CartProvider>(
+                    context,
+                    listen: false,
+                  );
+                  // If no monthly budget yet, default monthly to this value
+                  if (cart.monthlyBudget == 0) {
+                    await cart.setMonthlyBudget(budget);
                   }
+                  await cart.setShoppingBudget(budget);
+
+                  if (!ctx.mounted || !mounted) return;
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Budget set to ₱${budget.toStringAsFixed(2)} — start adding items!',
+                      ),
+                      backgroundColor: AppColors.bgCardAlt,
+                    ),
+                  );
                 },
                 style: ElevatedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 16),
@@ -176,7 +183,13 @@ class _RootNavigationState extends State<_RootNavigation> {
             ),
             const SizedBox(height: 10),
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: () async {
+                // Skip resets shopping budget to 0 for this new trip/session.
+                // Monthly budget is left untouched (separate setting).
+                final cart = Provider.of<CartProvider>(context, listen: false);
+                await cart.setShoppingBudget(0);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
               child: const Text(
                 'Skip for now',
                 style: TextStyle(color: AppColors.textMuted, fontSize: 13),

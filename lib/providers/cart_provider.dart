@@ -8,13 +8,20 @@ import '../main.dart';
 import '../models/cart_item.dart';
 import '../models/grocery_input_item.dart';
 import '../models/purchase_history.dart';
+import '../models/store.dart';
+import '../models/store_deal.dart';
 import '../services/openai_service.dart';
 import '../theme/app_theme.dart';
 
 class CartProvider with ChangeNotifier {
   static const String _baseUrl =
       'https://smart-grocery-budgeting-app.onrender.com';
-  double _budgetLimit = 0.0;
+  double _monthlyBudget = 0.0;
+  double _shoppingBudget = 0.0;
+
+  // ─── Current Store & Store Deals ───────────────────────────────────────────
+  Store? _currentStore;
+  List<StoreDeal> _allStoreDeals = [];
 
   // ─── Grocery Input List (user's raw typed list, pre-analysis) ───────────────
   final List<GroceryInputItem> _groceryList = [];
@@ -36,22 +43,40 @@ class CartProvider with ChangeNotifier {
   }
 
   // ─── Getters ─────────────────────────────────────────────────────────────────
-  double get budgetLimit => _budgetLimit;
+  double get monthlyBudget => _monthlyBudget;
+  double get shoppingBudget => _shoppingBudget;
+
+  // ─── Current Store ─────────────────────────────────────────────────────────
+  Store? get currentStore => _currentStore;
+
+  /// Deals filtered by the currently selected store
+  List<StoreDeal> get currentStoreDeals => _allStoreDeals
+      .where((d) => d.storeId == _currentStore?.id)
+      .toList();
+
+  /// All available deals (for admin/internal use)
+  List<StoreDeal> get allStoreDeals => List.unmodifiable(_allStoreDeals);
+
+  /// Number of deals for the current store
+  int get storeDealCount => currentStoreDeals.length;
+
+  // Backward-compatible alias: budgetLimit is the shopping (trip) budget
+  double get budgetLimit => _shoppingBudget;
   double get totalSpent =>
       _items.where((i) => i.isPurchased).fold(0.0, (sum, i) => sum + i.total);
   double get plannedTotal =>
       _items.where((i) => !i.isPurchased).fold(0.0, (sum, i) => sum + i.total);
   int get purchasedItemCount => _items.where((i) => i.isPurchased).length;
-  double get remaining => _budgetLimit - totalSpent;
+  double get remaining => _shoppingBudget - totalSpent;
   double get progressPercent =>
-      _budgetLimit > 0 ? (totalSpent / _budgetLimit).clamp(0.0, 1.0) : 0.0;
+      _shoppingBudget > 0 ? (totalSpent / _shoppingBudget).clamp(0.0, 1.0) : 0.0;
   List<CartItem> get items => List.unmodifiable(_items);
   List<GroceryInputItem> get groceryList => List.unmodifiable(_groceryList);
   bool get isAnalyzing => _isAnalyzing;
   bool get notificationsEnabled => _notificationsEnabled;
   bool get isOverBudget => remaining < 0;
   bool get isNearLimit =>
-      _budgetLimit > 0 && progressPercent >= 0.8 && !isOverBudget;
+      _shoppingBudget > 0 && progressPercent >= 0.8 && !isOverBudget;
   int get totalItems => _items.fold(0, (sum, i) => sum + i.quantity);
   List<PurchaseHistory> get history => List.unmodifiable(_history);
   bool get hasGroceryItems => _groceryList.isNotEmpty;
@@ -80,10 +105,89 @@ class CartProvider with ChangeNotifier {
   // ─── Persistence ──────────────────────────────────────────────────────────────
   Future<void> _loadPreferences() async {
     final prefs = await SharedPreferences.getInstance();
-    _budgetLimit = prefs.getDouble('budget_limit') ?? 0.0;
+    _monthlyBudget = prefs.getDouble('monthly_budget') ?? 0.0;
+    _shoppingBudget = prefs.getDouble('shopping_budget') ?? 0.0;
+
+    // Clamp shopping budget if it exceeds monthly budget
+    if (_monthlyBudget > 0 && _shoppingBudget > _monthlyBudget) {
+      _shoppingBudget = _monthlyBudget;
+    }
     _notificationsEnabled =
         prefs.getBool('budget_notifications_enabled') ?? true;
+
+    // Restore current store
+    final storeId = prefs.getString('current_store_id');
+    final storeName = prefs.getString('current_store_name');
+    if (storeId != null && storeName != null && storeId.isNotEmpty) {
+      _currentStore = Store(id: storeId, name: storeName);
+    }
+
+    // Load sample store deals (in production, these come from a backend API)
+    _loadSampleDeals();
     notifyListeners();
+  }
+
+  /// Sample deal catalog for the single store. In production, these come from a backend API.
+  void _loadSampleDeals() {
+    _allStoreDeals = [
+      StoreDeal(
+        id: 'deal_rice_bogo',
+        storeId: 'store_main',
+        itemName: 'Rice 5kg',
+        description: 'Buy 1 Get 1 Free',
+        type: DealType.bogo,
+        salePrice: 150.0,
+        originalPrice: 300.0,
+        minQty: 2,
+      ),
+      StoreDeal(
+        id: 'deal_chicken',
+        storeId: 'store_main',
+        itemName: 'Chicken',
+        description: 'Buy 2 Get 1 Free',
+        type: DealType.bogo,
+        salePrice: 450.0,
+        originalPrice: 600.0,
+        minQty: 3,
+      ),
+      StoreDeal(
+        id: 'deal_oil',
+        storeId: 'store_main',
+        itemName: 'Cooking Oil',
+        description: '₱15 off',
+        type: DealType.discount,
+        salePrice: 135.0,
+        originalPrice: 150.0,
+      ),
+      StoreDeal(
+        id: 'deal_eggs',
+        storeId: 'store_main',
+        itemName: 'Eggs (12)',
+        description: '₱10 off',
+        type: DealType.discount,
+        salePrice: 90.0,
+        originalPrice: 100.0,
+      ),
+      StoreDeal(
+        id: 'deal_milk',
+        storeId: 'store_main',
+        itemName: 'Milk',
+        description: '₱5 off',
+        type: DealType.discount,
+        salePrice: 85.0,
+        originalPrice: 90.0,
+      ),
+      StoreDeal(
+        id: 'deal_bread',
+        storeId: 'store_main',
+        itemName: 'Bread',
+        description: 'Buy 1 Get 1 50% off',
+        type: DealType.bogo,
+        salePrice: 120.0,
+        originalPrice: 180.0,
+        minQty: 2,
+      ),
+    ];
   }
 
   void setNotificationsEnabled(bool enabled) async {
@@ -93,14 +197,125 @@ class CartProvider with ChangeNotifier {
     await prefs.setBool('budget_notifications_enabled', enabled);
   }
 
-  void setBudget(double limit) async {
-    _budgetLimit = limit;
+  /// Set the monthly budget. Clamps shopping budget if it exceeds the new monthly.
+  Future<void> setMonthlyBudget(double limit) async {
+    _monthlyBudget = limit;
+
+    // Clamp shopping budget if it now exceeds monthly
+    if (_monthlyBudget > 0 && _shoppingBudget > _monthlyBudget) {
+      _shoppingBudget = _monthlyBudget;
+    }
+    // If monthly is 0, shopping budget must be 0 too
+    if (_monthlyBudget == 0) {
+      _shoppingBudget = 0;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble('monthly_budget', _monthlyBudget);
+    await prefs.setDouble('shopping_budget', _shoppingBudget);
+    notifyListeners();
+  }
+
+  /// Set the shopping (trip) budget. Capped by monthly budget.
+  Future<void> setShoppingBudget(double limit) async {
+    double clamped = limit;
+    if (_monthlyBudget > 0 && clamped > _monthlyBudget) {
+      clamped = _monthlyBudget;
+    }
+    _shoppingBudget = clamped;
+
     // Reset alert flags when budget is changed
     _alert50Shown = false;
     _alert80Shown = false;
     _alert100Shown = false;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble('budget_limit', limit);
+    await prefs.setDouble('shopping_budget', _shoppingBudget);
+    notifyListeners();
+  }
+
+  // Backward-compatible alias
+  Future<void> setBudget(double limit) async => setShoppingBudget(limit);
+
+  // ─── Current Store ─────────────────────────────────────────────────────────
+  Future<void> setCurrentStore(Store store) async {
+    _currentStore = store;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('current_store_id', store.id);
+    await prefs.setString('current_store_name', store.name);
+    notifyListeners();
+  }
+
+  /// Replace the full deal catalog. Deals are filtered by storeId at read time.
+  void setStoreDeals(List<StoreDeal> deals) {
+    _allStoreDeals = List.from(deals);
+    notifyListeners();
+  }
+
+  /// Generate all alternative options for a cart item:
+  /// brand swap (from AI) + sale (from current store deals).
+  /// Returns options sorted by biggest savings, deduplicated (one per item).
+  List<CartItemAltOption> getAlternativesForItem(CartItem item) {
+    final options = <CartItemAltOption>[];
+
+    // ─── Brand swap from AI ──────────────────────────────────────────
+    if (item.alternative != null) {
+      final altPrice = (item.alternative!['price'] as num).toDouble();
+      final savings = item.price - altPrice;
+      if (savings > 0) {
+        options.add(CartItemAltOption(
+          type: AltType.brandSwap,
+          name: item.alternative!['name'] as String,
+          price: altPrice,
+          originalPrice: item.price,
+          savings: savings,
+          note: item.note,
+        ));
+      }
+    }
+
+    // ─── Sale from current store deals ───────────────────────────────
+    if (_currentStore != null) {
+      final matchingDeals = _allStoreDeals.where((d) =>
+          d.storeId == _currentStore!.id &&
+          d.itemName.toLowerCase().trim() == item.name.toLowerCase().trim(),
+      ).toList();
+
+      for (final deal in matchingDeals) {
+        final savings = deal.savingsPerUnit;
+        if (savings > 0) {
+          options.add(CartItemAltOption(
+            type: AltType.sale,
+            name: '${item.name} · ${deal.description}',
+            price: deal.effectiveUnitPrice,
+            originalPrice: item.price,
+            savings: savings,
+            deal: deal,
+          ));
+        }
+      }
+    }
+
+    // Sort by biggest savings first
+    options.sort((a, b) => b.savings.compareTo(a.savings));
+
+    // Deduplicate: if multiple options for same item, keep only the top (biggest savings)
+    // Since we return per-item, this is already handled by the caller taking options.first
+    return options;
+  }
+
+  /// Apply a sale deal to a cart item (updates price + adds coupon, keeps product name).
+  void applySaleToItem(String itemId, StoreDeal deal) {
+    final idx = _items.indexWhere((i) => i.id == itemId);
+    if (idx < 0) return;
+    final item = _items[idx];
+    _items[idx] = item.copyWith(
+      price: deal.effectiveUnitPrice,
+      coupons: [
+        ...item.coupons,
+        'SALE: ${deal.description} @ ${_currentStore?.name ?? 'store'}',
+      ],
+      savedAmount: deal.savingsPerUnit,
+    );
     notifyListeners();
   }
 
@@ -360,7 +575,7 @@ class CartProvider with ChangeNotifier {
           )
           .toList(),
       totalSpent: totalSpent,
-      budgetLimit: _budgetLimit,
+      budgetLimit: _shoppingBudget,
       totalSaved: totalSavedByAI,
     );
 
@@ -403,7 +618,7 @@ class CartProvider with ChangeNotifier {
 
   // ─── Budget Alert System ─────────────────────────────────────────────────────
   void _checkBudgetAlerts() {
-    if (_budgetLimit <= 0 || !_notificationsEnabled) return;
+    if (_shoppingBudget <= 0 || !_notificationsEnabled) return;
 
     final pct = progressPercent;
 
