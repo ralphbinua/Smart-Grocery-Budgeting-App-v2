@@ -25,4 +25,4 @@ A modern Flutter application designed to optimize grocery shopping costs with th
    - Before deploying the backend changes for automatic product saving, configure `MONGO_URI` for the target database and run `npm run migrate:optional-product-barcode` once. This updates the unique barcode index to allow manually entered products without a barcode.
 
 ## 🎓 Research Project
-This application is part of a Capstone Research Project focusing on IoT and AI integration in retail environments.
+This application is part of a Capstone Research Project focusing on AI integration in retail environments.
